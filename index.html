@@ -39,10 +39,21 @@ button:hover{background:#193e2e}
 .empty{margin:0}
 .day{font-size:.9rem;margin:18px 0 4px}
 ul{padding:0;margin:0;list-style:none}
-li{display:flex;justify-content:space-between;gap:16px;align-items:baseline;border-top:1px solid #e5ebe2;padding:12px 0}
+li{border-top:1px solid #e5ebe2}
+.row{display:flex;justify-content:space-between;gap:16px;align-items:baseline;margin:0;padding:12px 0;background:none;color:inherit;font-weight:400;text-align:left;border-radius:0}
+.row:hover{background:#f1f5ee}
 li span{overflow-wrap:anywhere;min-width:0}
 li strong{flex-shrink:0;font-variant-numeric:tabular-nums}
 .feedback{color:#8a2929;margin:10px 0 0;font-size:.9rem}
+.hint{color:#53645a;font-size:.9rem;margin:-8px 0 0}
+.wide{grid-column:1/-1}
+input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:44px}
+.edit-actions{display:flex;gap:12px}
+.secondary{background:#e5ebe2;color:#182820}
+.secondary:hover{background:#d6dfd2}
+.danger{background:#fff;color:#8a2929;border:1px solid #d9b6b6}
+.danger:hover{background:#faeeee}
+[hidden]{display:none!important}
 @media(max-width:620px){main{margin-top:28px}.grid{grid-template-columns:1fr}.card{padding:20px}}
 @media(max-width:360px){.fields{grid-template-columns:1fr}}
 </style>
@@ -63,7 +74,7 @@ li strong{flex-shrink:0;font-variant-numeric:tabular-nums}
       </div>
     </section>
     <section class="card" aria-labelledby="form-title">
-      <h2 id="form-title">Nuevo gasto</h2>
+      <h2 id="form-title" tabindex="-1">Nuevo gasto</h2>
       <form id="expense-form">
         <div class="fields">
           <label for="amount">Cantidad (MXN)
@@ -72,14 +83,22 @@ li strong{flex-shrink:0;font-variant-numeric:tabular-nums}
           <label for="description">Descripción
             <input id="description" type="text" maxlength="160" placeholder="Ej. Comida" required>
           </label>
+          <label class="wide" id="date-field" for="date" hidden>Fecha
+            <input id="date" type="date" disabled required>
+          </label>
         </div>
-        <button type="submit">Agregar gasto</button>
+        <button type="submit" id="save">Agregar gasto</button>
+        <div class="edit-actions" id="edit-actions" hidden>
+          <button type="button" class="secondary" id="cancel">Cancelar</button>
+          <button type="button" class="danger" id="delete">Borrar</button>
+        </div>
         <p class="feedback" id="feedback" role="status" hidden></p>
       </form>
     </section>
   </div>
   <section class="card" aria-labelledby="history-title">
-    <h2 id="history-title">Consultas</h2>
+    <h2 id="history-title">Historial</h2>
+    <p class="hint" id="hint" hidden>Toca un gasto para editarlo o borrarlo.</p>
     <div id="history"></div>
   </section>
 </main>
@@ -92,6 +111,9 @@ const amount = document.querySelector('#amount');
 const description = document.querySelector('#description');
 const feedback = document.querySelector('#feedback');
 const history = document.querySelector('#history');
+const dateInput = document.querySelector('#date');
+const formTitle = document.querySelector('#form-title');
+let editingId = null;
 let expenses = [];
 let displayedDate;
 
@@ -117,6 +139,7 @@ function render() {
   document.querySelector('#count').textContent = count === 1 ? '1 gasto registrado' : `${count} gastos registrados`;
 
   history.replaceChildren();
+  document.querySelector('#hint').hidden = !expenses.length;
   if (!expenses.length) {
     const empty = document.createElement('p');
     empty.className = 'empty';
@@ -136,20 +159,79 @@ function render() {
       list = document.createElement('ul');
       history.append(heading, list);
     }
-    const row = document.createElement('li');
+    const item = document.createElement('li');
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'row';
+    row.dataset.id = expense.id;
+    row.addEventListener('click', () => startEditing(expense.id));
     const label = document.createElement('span');
     const value = document.createElement('strong');
     label.textContent = expense.description;
     value.textContent = currency.format(expense.cents / 100);
     row.append(label, value);
-    list.append(row);
+    item.append(row);
+    list.append(item);
   }
+}
+
+function newId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+}
+
+function saveExpenses(updated) {
+  localStorage.setItem(storageKey, JSON.stringify(updated));
+  expenses = updated;
 }
 
 function readExpenses() {
   const saved = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
   if (!Array.isArray(saved)) throw new Error('Formato de gastos inválido');
-  return saved;
+  if (saved.every(expense => expense.id)) return saved;
+  // Los gastos de versiones anteriores no tienen identificador.
+  const identified = saved.map(expense => expense.id ? expense : { ...expense, id: newId() });
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(identified));
+  } catch {
+    // Si no se puede guardar, el historial se sigue mostrando.
+  }
+  return identified;
+}
+
+function setMode(id) {
+  editingId = id;
+  const editing = id !== null;
+  form.reset();
+  for (const input of [amount, description, dateInput]) input.setCustomValidity('');
+  formTitle.textContent = editing ? 'Editar gasto' : 'Nuevo gasto';
+  document.querySelector('#save').textContent = editing ? 'Guardar cambios' : 'Agregar gasto';
+  document.querySelector('#date-field').hidden = !editing;
+  document.querySelector('#edit-actions').hidden = !editing;
+  dateInput.disabled = !editing;
+}
+
+function startEditing(id) {
+  const expense = expenses.find(item => item.id === id);
+  if (!expense) return;
+  setMode(id);
+  showFeedback('');
+  amount.value = `${Math.floor(expense.cents / 100)}.${String(expense.cents % 100).padStart(2, '0')}`;
+  description.value = expense.description;
+  dateInput.value = expense.date;
+  // Se enfoca el título y no un campo, para que el teclado no tape el formulario.
+  formTitle.focus({ preventScroll: true });
+  formTitle.closest('section').scrollIntoView({ block: 'start' });
+}
+
+function focusRow(id) {
+  history.querySelector(`[data-id="${CSS.escape(id)}"]`)?.focus();
+}
+
+function dropMissing(current) {
+  expenses = current;
+  setMode(null);
+  showFeedback('Ese gasto ya no existe; se canceló la edición.');
+  render();
 }
 
 try {
@@ -174,24 +256,58 @@ form.addEventListener('submit', event => {
     description.reportValidity();
     return;
   }
+  const id = editingId;
   try {
-    const updated = [{ cents, description: detail, date: localDate() }, ...readExpenses()];
-    localStorage.setItem(storageKey, JSON.stringify(updated));
-    expenses = updated;
+    const current = readExpenses();
+    if (id === null) {
+      saveExpenses([{ id: newId(), cents, description: detail, date: localDate() }, ...current]);
+    } else {
+      if (!current.some(expense => expense.id === id)) return dropMissing(current);
+      const changes = { cents, description: detail, date: dateInput.value };
+      saveExpenses(current.map(expense => expense.id === id ? { ...expense, ...changes } : expense));
+    }
   } catch {
     showFeedback('No se pudo guardar el gasto. Revisa si el navegador permite el almacenamiento local.');
     return;
   }
   showFeedback('');
-  form.reset();
+  setMode(null);
   render();
-  amount.focus();
+  if (id === null) amount.focus();
+  else focusRow(id);
+});
+
+document.querySelector('#cancel').addEventListener('click', () => {
+  const id = editingId;
+  setMode(null);
+  showFeedback('');
+  focusRow(id);
+});
+
+document.querySelector('#delete').addEventListener('click', () => {
+  const id = editingId;
+  try {
+    const current = readExpenses();
+    const expense = current.find(item => item.id === id);
+    if (!expense) return dropMissing(current);
+    if (!confirm(`¿Borrar "${expense.description}" de ${currency.format(expense.cents / 100)}?`)) return;
+    // Se vuelve a leer porque otra pestaña pudo guardar mientras se confirmaba.
+    saveExpenses(readExpenses().filter(item => item.id !== id));
+  } catch {
+    showFeedback('No se pudo borrar el gasto. Revisa si el navegador permite el almacenamiento local.');
+    return;
+  }
+  setMode(null);
+  showFeedback('');
+  render();
 });
 
 window.addEventListener('storage', event => {
   if (event.key !== storageKey && event.key !== null) return;
   try {
-    expenses = readExpenses();
+    const current = readExpenses();
+    if (editingId !== null && !current.some(expense => expense.id === editingId)) return dropMissing(current);
+    expenses = current;
     render();
   } catch {
     showFeedback('No se pudo leer el historial guardado.');
