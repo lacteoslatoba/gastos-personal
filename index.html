@@ -1,13 +1,200 @@
-<!doctype html>
-<html lang="es">
+﻿<!doctype html>
+<html lang="es-MX">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Gastos Personal</title>
-<style>body{font-family:system-ui,sans-serif;max-width:640px;margin:60px auto;padding:0 20px;text-align:center}</style>
+<meta name="theme-color" content="#f5f6f1">
+<title>Gastos personales</title>
+<style>
+:root{font-family:"Segoe UI",system-ui,sans-serif;color:#182820;background:#f5f6f1;line-height:1.5}
+*{box-sizing:border-box}
+body{margin:0}
+main{width:min(100% - 32px,880px);margin:48px auto 64px}
+header{margin-bottom:28px}
+.brand{display:flex;align-items:center;gap:10px;color:#35604b;font-weight:700}
+.mark{display:grid;place-items:center;width:32px;height:32px;border-radius:10px;background:#dae9d9}
+h1{font-size:clamp(2rem,6vw,3rem);line-height:1.1;letter-spacing:-.055em;margin:16px 0 4px}
+.date{color:#53645a;margin:0;text-transform:capitalize}
+.grid{display:grid;grid-template-columns:1fr 1.4fr;gap:16px;margin-bottom:24px}
+.card{padding:24px;border-radius:20px;background:#fff;border:1px solid #e0e6dc;min-width:0}
+.summary{background:#193e2e;color:#f7fff8;display:flex;flex-direction:column;justify-content:center}
+.summary h2{color:#d4e9d9}
+.total{font-size:clamp(1.8rem,5vw,3rem);font-weight:750;letter-spacing:-.045em;margin:4px 0;overflow-wrap:anywhere}
+.count{color:#d4e9d9;margin:0}
+h2{font-size:1.1rem;margin:0 0 14px}
+.fields{display:grid;grid-template-columns:1fr 1.6fr;gap:12px}
+label{display:block;font-weight:650;font-size:.9rem}
+input,button{font:inherit;border-radius:10px}
+input{display:block;width:100%;margin-top:5px;padding:10px 11px;border:1px solid #cbd6cc;background:#fafbf8;color:inherit}
+button{border:0;background:#246044;color:white;font-weight:700;padding:10px 16px;cursor:pointer;width:100%;margin-top:14px}
+button:hover{background:#193e2e}
+:focus-visible{outline:3px solid #478666;outline-offset:3px}
+.empty,.day{color:#53645a}
+.empty{margin:0}
+.day{font-size:.9rem;text-transform:capitalize;margin:18px 0 4px}
+ul{padding:0;margin:0;list-style:none}
+li{display:flex;justify-content:space-between;gap:16px;align-items:baseline;border-top:1px solid #e5ebe2;padding:12px 0}
+li span{overflow-wrap:anywhere;min-width:0}
+li strong{flex-shrink:0;font-variant-numeric:tabular-nums}
+.feedback{color:#8a2929;margin:10px 0 0;font-size:.9rem}
+@media(max-width:620px){main{margin-top:28px}.grid{grid-template-columns:1fr}.card{padding:20px}}
+@media(max-width:360px){.fields{grid-template-columns:1fr}}
+</style>
 </head>
 <body>
-<h1>Gastos Personal</h1>
-<p>App nueva. Aquí va tu contenido.</p>
+<main>
+  <header>
+    <div class="brand"><span class="mark" aria-hidden="true">$</span> Mis gastos</div>
+    <h1>Gastos personales</h1>
+    <p class="date" id="today"></p>
+  </header>
+  <div class="grid">
+    <section class="card summary" aria-labelledby="summary-title">
+      <h2 id="summary-title">Total de hoy</h2>
+      <div aria-live="polite">
+        <p class="total" id="total"></p>
+        <p class="count" id="count"></p>
+      </div>
+    </section>
+    <section class="card" aria-labelledby="form-title">
+      <h2 id="form-title">Nuevo gasto</h2>
+      <form id="expense-form">
+        <div class="fields">
+          <label for="amount">Cantidad (MXN)
+            <input id="amount" type="text" inputmode="decimal" maxlength="12" placeholder="0.00" required>
+          </label>
+          <label for="description">Descripción
+            <input id="description" type="text" maxlength="160" placeholder="Ej. Comida" required>
+          </label>
+        </div>
+        <button type="submit">Agregar gasto</button>
+        <p class="feedback" id="feedback" role="status" hidden></p>
+      </form>
+    </section>
+  </div>
+  <section class="card" aria-labelledby="history-title">
+    <h2 id="history-title">Consultas</h2>
+    <div id="history"></div>
+  </section>
+</main>
+<script>
+const storageKey = 'gastos-personales-v1';
+const currency = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
+const calendar = new Intl.DateTimeFormat('es-MX', { dateStyle: 'full' });
+const form = document.querySelector('#expense-form');
+const amount = document.querySelector('#amount');
+const description = document.querySelector('#description');
+const feedback = document.querySelector('#feedback');
+const history = document.querySelector('#history');
+let expenses = [];
+let displayedDate;
+
+function localDate(date = new Date()) {
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+function showFeedback(message) {
+  feedback.textContent = message;
+  feedback.hidden = !message;
+}
+
+function render() {
+  const now = new Date();
+  displayedDate = localDate(now);
+  document.querySelector('#today').textContent = calendar.format(now);
+  const todayExpenses = expenses.filter(expense => expense.date === displayedDate);
+  const total = todayExpenses.reduce((sum, expense) => sum + expense.cents, 0);
+  document.querySelector('#total').textContent = currency.format(total / 100);
+  const count = todayExpenses.length;
+  document.querySelector('#count').textContent = count === 1 ? '1 gasto registrado' : `${count} gastos registrados`;
+
+  history.replaceChildren();
+  if (!expenses.length) {
+    const empty = document.createElement('p');
+    empty.className = 'empty';
+    empty.textContent = 'Todavía no hay gastos registrados.';
+    history.append(empty);
+    return;
+  }
+  const sorted = [...expenses].sort((a, b) => b.date.localeCompare(a.date));
+  let currentDate;
+  let list;
+  for (const expense of sorted) {
+    if (expense.date !== currentDate) {
+      currentDate = expense.date;
+      const heading = document.createElement('h3');
+      heading.className = 'day';
+      heading.textContent = calendar.format(new Date(currentDate + 'T12:00:00'));
+      list = document.createElement('ul');
+      history.append(heading, list);
+    }
+    const row = document.createElement('li');
+    const label = document.createElement('span');
+    const value = document.createElement('strong');
+    label.textContent = expense.description;
+    value.textContent = currency.format(expense.cents / 100);
+    row.append(label, value);
+    list.append(row);
+  }
+}
+
+function readExpenses() {
+  const saved = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
+  if (!Array.isArray(saved)) throw new Error('Formato de gastos inválido');
+  return saved;
+}
+
+try {
+  expenses = readExpenses();
+} catch {
+  showFeedback('No se pudo leer el historial guardado.');
+}
+
+form.addEventListener('input', event => event.target.setCustomValidity(''));
+form.addEventListener('submit', event => {
+  event.preventDefault();
+  const match = /^(\d+)(?:[.,](\d{1,2}))?$/.exec(amount.value.trim());
+  const cents = match ? Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0')) : 0;
+  if (cents <= 0 || !Number.isSafeInteger(cents)) {
+    amount.setCustomValidity('Ingresa una cantidad mayor a cero, con hasta dos decimales.');
+    amount.reportValidity();
+    return;
+  }
+  const detail = description.value.trim();
+  if (!detail) {
+    description.setCustomValidity('Escribe una descripción.');
+    description.reportValidity();
+    return;
+  }
+  try {
+    const updated = [{ cents, description: detail, date: localDate() }, ...readExpenses()];
+    localStorage.setItem(storageKey, JSON.stringify(updated));
+    expenses = updated;
+  } catch {
+    showFeedback('No se pudo guardar el gasto. Revisa si el navegador permite el almacenamiento local.');
+    return;
+  }
+  showFeedback('');
+  form.reset();
+  render();
+  amount.focus();
+});
+
+window.addEventListener('storage', event => {
+  if (event.key !== storageKey && event.key !== null) return;
+  try {
+    expenses = readExpenses();
+    render();
+  } catch {
+    showFeedback('No se pudo leer el historial guardado.');
+  }
+});
+setInterval(() => {
+  if (displayedDate !== localDate()) render();
+}, 30000);
+render();
+</script>
 </body>
 </html>
