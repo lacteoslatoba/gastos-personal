@@ -49,6 +49,27 @@ li strong{flex-shrink:0;font-variant-numeric:tabular-nums}
 .wide{grid-column:1/-1}
 input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:44px}
 .actions{display:flex;gap:12px}
+.period-card{margin-bottom:16px}
+.period-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.period-head h2{margin:0}
+.toggle{display:flex;gap:6px}
+.seg{width:auto;margin:0;min-height:40px;padding:6px 16px;border-radius:999px;background:#e5ebe2;color:#182820;font-weight:650}
+.seg:hover{background:#d6dfd2}
+.seg[aria-pressed=true]{background:#246044;color:#fff}
+.seg[aria-pressed=true]:hover{background:#193e2e}
+.period-nav{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.nav{width:44px;height:44px;margin:0;padding:0;flex-shrink:0;background:#e5ebe2;color:#182820;font-size:1.6rem;line-height:1}
+.nav:hover{background:#d6dfd2}
+.nav[aria-disabled=true]{opacity:.35;cursor:default}
+.nav[aria-disabled=true]:hover{background:#e5ebe2}
+.period-label{margin:0;font-weight:700;text-align:center}
+.period-total{font-size:clamp(1.8rem,5vw,2.4rem);font-weight:750;letter-spacing:-.04em;margin:12px 0 4px;overflow-wrap:anywhere}
+.period-card .note+.note{margin-top:4px}
+.breakdown{margin-top:12px}
+.breakdown li{display:grid;grid-template-columns:5.8rem 1fr auto;gap:12px;align-items:center;padding:8px 0;font-size:.95rem}
+.breakdown strong{font-variant-numeric:tabular-nums}
+.track{height:8px;border-radius:99px;background:#e5ebe2;overflow:hidden}
+.fill{height:100%;border-radius:99px;background:#478666}
 .backup-card{margin-top:16px}
 .note{color:#53645a;font-size:.9rem;margin:0}
 .note.error{color:#8a2929}
@@ -100,6 +121,26 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
       </form>
     </section>
   </div>
+  <section class="card period-card" aria-labelledby="period-title">
+    <div class="period-head">
+      <h2 id="period-title">Resumen</h2>
+      <div class="toggle" role="group" aria-label="Periodo">
+        <button type="button" class="seg" id="view-week" aria-pressed="true">Semana</button>
+        <button type="button" class="seg" id="view-month" aria-pressed="false">Mes</button>
+      </div>
+    </div>
+    <div class="period-nav">
+      <button type="button" class="nav" id="prev" aria-label="Periodo anterior">&#8249;</button>
+      <p class="period-label" id="period-label" aria-live="polite"></p>
+      <button type="button" class="nav" id="next" aria-label="Periodo siguiente">&#8250;</button>
+    </div>
+    <div aria-live="polite">
+      <p class="period-total" id="period-total"></p>
+      <p class="note" id="period-count"></p>
+      <p class="note" id="period-compare"></p>
+    </div>
+    <ul class="breakdown" id="breakdown"></ul>
+  </section>
   <section class="card" aria-labelledby="history-title">
     <h2 id="history-title">Historial</h2>
     <p class="hint" id="hint" hidden>Toca un gasto para editarlo o borrarlo.</p>
@@ -142,6 +183,140 @@ function showFeedback(message) {
   feedback.hidden = !message;
 }
 
+const countText = n => n === 1 ? '1 gasto' : `${n} gastos`;
+const monthNames = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const monthShort = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const dayShort = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
+let periodView = 'week';
+let periodOffset = 0;
+
+// Los días se manejan como números enteros (días desde 1970) para evitar errores por cambios de horario.
+const dayNumber = date => {
+  const [year, month, day] = date.split('-').map(Number);
+  return Date.UTC(year, month - 1, day) / 86400000;
+};
+const dayDate = number => new Date(number * 86400000);
+const weekday = number => (((number + 3) % 7) + 7) % 7; // 0 = lunes
+
+function periodBounds(view, offset, today) {
+  if (view === 'week') {
+    const start = today - weekday(today) + offset * 7;
+    return { start, end: start + 6 };
+  }
+  const now = dayDate(today);
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth() + offset;
+  return { start: Date.UTC(year, month, 1) / 86400000, end: Date.UTC(year, month + 1, 0) / 86400000 };
+}
+
+function periodTotals(from, to) {
+  let cents = 0;
+  let count = 0;
+  for (const expense of expenses) {
+    const day = dayNumber(expense.date);
+    if (day >= from && day <= to) {
+      cents += expense.cents;
+      count++;
+    }
+  }
+  return { cents, count };
+}
+
+function periodTitle(view, start, end) {
+  const first = dayDate(start);
+  const last = dayDate(end);
+  if (view === 'month') {
+    const text = `${monthNames[first.getUTCMonth()]} de ${first.getUTCFullYear()}`;
+    return text[0].toUpperCase() + text.slice(1);
+  }
+  const part = date => `${date.getUTCDate()} ${monthShort[date.getUTCMonth()]}`;
+  if (first.getUTCFullYear() !== last.getUTCFullYear()) return `${part(first)} ${first.getUTCFullYear()} – ${part(last)} ${last.getUTCFullYear()}`;
+  if (first.getUTCMonth() !== last.getUTCMonth()) return `${part(first)} – ${part(last)} ${last.getUTCFullYear()}`;
+  return `${first.getUTCDate()} – ${part(last)} ${last.getUTCFullYear()}`;
+}
+
+function breakdownRows(view, start, end) {
+  const rows = [];
+  if (view === 'week') {
+    for (let day = start; day <= end; day++) {
+      rows.push({ name: `${dayShort[weekday(day)]} ${dayDate(day).getUTCDate()}`, cents: periodTotals(day, day).cents });
+    }
+    return rows;
+  }
+  for (let from = start; from <= end;) {
+    const to = Math.min(from - weekday(from) + 6, end);
+    const first = dayDate(from);
+    const last = dayDate(to);
+    const month = monthShort[first.getUTCMonth()];
+    rows.push({
+      name: from === to ? `${first.getUTCDate()} ${month}` : `${first.getUTCDate()} – ${last.getUTCDate()} ${month}`,
+      cents: periodTotals(from, to).cents
+    });
+    from = to + 1;
+  }
+  return rows;
+}
+
+function comparisonText(view, offset, current, previous, partial) {
+  const reference = view === 'week'
+    ? (offset === 0 ? 'la semana pasada' : 'la semana anterior')
+    : (offset === 0 ? 'el mes pasado' : 'el mes anterior');
+  if (previous.cents === 0) return current.cents ? `Sin gastos en ${reference} para comparar.` : '';
+  const change = Math.round((current.cents - previous.cents) * 100 / previous.cents);
+  const sameDays = partial ? ' en los mismos días' : '';
+  if (change === 0) return `Igual que ${reference}${sameDays}`;
+  return `${Math.abs(change)}% ${change > 0 ? 'más' : 'menos'} que ${reference}${sameDays}`;
+}
+
+function renderSummary() {
+  const today = dayNumber(localDate());
+  const { start, end } = periodBounds(periodView, periodOffset, today);
+  const current = periodTotals(start, end);
+  const length = end - start + 1;
+  // El promedio y la comparación solo cuentan los días que ya pasaron del periodo en curso.
+  const days = (today < start ? end : Math.min(end, today)) - start + 1;
+  const partial = days < length;
+  const before = periodBounds(periodView, periodOffset - 1, today);
+  const previous = periodTotals(before.start, partial ? Math.min(before.start + days - 1, before.end) : before.end);
+
+  for (const view of ['week', 'month']) {
+    document.querySelector(`#view-${view}`).setAttribute('aria-pressed', String(periodView === view));
+  }
+  const dates = expenses.map(expense => dayNumber(expense.date)).filter(Number.isFinite);
+  document.querySelector('#prev').setAttribute('aria-disabled', String(!(periodOffset > 0 || dates.some(day => day < start))));
+  document.querySelector('#next').setAttribute('aria-disabled', String(!(periodOffset < 0 || dates.some(day => day > end))));
+  document.querySelector('#period-label').textContent = periodTitle(periodView, start, end);
+  document.querySelector('#period-total').textContent = currency.format(current.cents / 100);
+  document.querySelector('#period-count').textContent = current.count
+    ? `${countText(current.count)} · Promedio diario: ${currency.format(Math.round(current.cents / days) / 100)}`
+    : 'Sin gastos en este periodo';
+  document.querySelector('#period-compare').textContent = comparisonText(periodView, periodOffset, current, previous, partial);
+
+  const list = document.querySelector('#breakdown');
+  list.replaceChildren();
+  list.hidden = !current.count;
+  if (!current.count) return;
+  const rows = breakdownRows(periodView, start, end);
+  const largest = Math.max(...rows.map(row => row.cents));
+  for (const row of rows) {
+    const item = document.createElement('li');
+    const name = document.createElement('span');
+    const track = document.createElement('div');
+    const fill = document.createElement('div');
+    const value = document.createElement('strong');
+    name.className = 'name';
+    track.className = 'track';
+    track.setAttribute('aria-hidden', 'true');
+    fill.className = 'fill';
+    fill.style.width = `${largest ? Math.round(row.cents * 100 / largest) : 0}%`;
+    name.textContent = row.name;
+    value.textContent = currency.format(row.cents / 100);
+    track.append(fill);
+    item.append(name, track, value);
+    list.append(item);
+  }
+}
+
 function render() {
   const now = new Date();
   displayedDate = localDate(now);
@@ -152,6 +327,7 @@ function render() {
   const count = todayExpenses.length;
   document.querySelector('#count').textContent = count === 1 ? '1 gasto registrado' : `${count} gastos registrados`;
 
+  renderSummary();
   history.replaceChildren();
   document.querySelector('#hint').hidden = !expenses.length;
   if (!expenses.length) {
@@ -323,7 +499,6 @@ const backupMessage = document.querySelector('#backup-feedback');
 const importFile = document.querySelector('#import-file');
 const invalidBackup = 'El archivo no es un respaldo válido de esta app. No se cambió nada.';
 
-const countText = n => n === 1 ? '1 gasto' : `${n} gastos`;
 
 function showBackup(message, isError = false) {
   backupMessage.textContent = message;
@@ -383,6 +558,21 @@ function parseBackup(text) {
     clean.push({ id, cents, description: description.trim(), date });
   }
   return clean;
+}
+
+for (const view of ['week', 'month']) {
+  document.querySelector(`#view-${view}`).addEventListener('click', () => {
+    periodView = view;
+    periodOffset = 0;
+    renderSummary();
+  });
+}
+for (const [button, step] of [['#prev', -1], ['#next', 1]]) {
+  document.querySelector(button).addEventListener('click', event => {
+    if (event.currentTarget.getAttribute('aria-disabled') === 'true') return;
+    periodOffset += step;
+    renderSummary();
+  });
 }
 
 document.querySelector('#export').addEventListener('click', async () => {
