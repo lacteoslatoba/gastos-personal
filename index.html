@@ -53,6 +53,9 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
 .period-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
 .period-head h2{margin:0}
 .toggle{display:flex;gap:6px}
+.tabs{display:flex;gap:8px;margin-bottom:16px}
+.tabs .seg{flex:1;min-height:48px}
+.today-card{margin-top:-8px}
 .seg{width:auto;margin:0;min-height:40px;padding:6px 16px;border-radius:999px;background:#e5ebe2;color:#182820;font-weight:650}
 .seg:hover{background:#d6dfd2}
 .seg[aria-pressed=true]{background:#246044;color:#fff}
@@ -90,6 +93,11 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
     <h1>Gastos personales</h1>
     <p class="date" id="today"></p>
   </header>
+  <nav class="tabs" aria-label="Ventanas">
+    <button type="button" class="seg" id="tab-today" aria-pressed="true">Hoy</button>
+    <button type="button" class="seg" id="tab-lookup" aria-pressed="false">Consulta</button>
+  </nav>
+  <div id="panel-today">
   <div class="grid">
     <section class="card summary" aria-labelledby="summary-title">
       <h2 id="summary-title">Total de hoy</h2>
@@ -121,6 +129,13 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
       </form>
     </section>
   </div>
+  <section class="card today-card" aria-labelledby="today-title">
+    <h2 id="today-title">Gastos de hoy</h2>
+    <p class="hint" id="today-hint" hidden>Toca un gasto para editarlo o borrarlo.</p>
+    <div id="today-list"></div>
+  </section>
+  </div>
+  <div id="panel-lookup" hidden>
   <section class="card period-card" aria-labelledby="period-title">
     <div class="period-head">
       <h2 id="period-title">Resumen</h2>
@@ -142,7 +157,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
     <ul class="breakdown" id="breakdown"></ul>
   </section>
   <section class="card" aria-labelledby="history-title">
-    <h2 id="history-title">Historial</h2>
+    <h2 id="history-title">Todos los gastos</h2>
     <p class="hint" id="hint" hidden>Toca un gasto para editarlo o borrarlo.</p>
     <div id="history"></div>
   </section>
@@ -156,6 +171,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
     <input type="file" id="import-file" accept="application/json,.json" hidden>
     <p class="note" id="backup-feedback" role="status" hidden></p>
   </section>
+  </div>
 </main>
 <script>
 const storageKey = 'gastos-personales-v1';
@@ -166,9 +182,13 @@ const amount = document.querySelector('#amount');
 const description = document.querySelector('#description');
 const feedback = document.querySelector('#feedback');
 const history = document.querySelector('#history');
+const todayList = document.querySelector('#today-list');
+const todayPanel = document.querySelector('#panel-today');
+const lookupPanel = document.querySelector('#panel-lookup');
 const dateInput = document.querySelector('#date');
 const formTitle = document.querySelector('#form-title');
 let editingId = null;
+let editingFromLookup = false;
 let expenses = [];
 let displayedDate;
 
@@ -327,28 +347,47 @@ function render() {
   const count = todayExpenses.length;
   document.querySelector('#count').textContent = count === 1 ? '1 gasto registrado' : `${count} gastos registrados`;
 
+  document.querySelector('#today-hint').hidden = !count;
+  todayList.replaceChildren(count ? expenseList(todayExpenses) : emptyText('Todavía no has anotado gastos hoy.'));
+
   renderSummary();
   history.replaceChildren();
   document.querySelector('#hint').hidden = !expenses.length;
   if (!expenses.length) {
-    const empty = document.createElement('p');
-    empty.className = 'empty';
-    empty.textContent = 'Todavía no hay gastos registrados.';
-    history.append(empty);
+    history.append(emptyText('Todavía no hay gastos registrados.'));
     return;
   }
   const sorted = [...expenses].sort((a, b) => b.date.localeCompare(a.date));
   let currentDate;
-  let list;
+  let group = [];
+  const flush = () => {
+    if (!group.length) return;
+    const heading = document.createElement('h3');
+    heading.className = 'day';
+    heading.textContent = calendar.format(new Date(currentDate + 'T12:00:00'));
+    history.append(heading, expenseList(group));
+    group = [];
+  };
   for (const expense of sorted) {
     if (expense.date !== currentDate) {
+      flush();
       currentDate = expense.date;
-      const heading = document.createElement('h3');
-      heading.className = 'day';
-      heading.textContent = calendar.format(new Date(currentDate + 'T12:00:00'));
-      list = document.createElement('ul');
-      history.append(heading, list);
     }
+    group.push(expense);
+  }
+  flush();
+}
+
+function emptyText(text) {
+  const empty = document.createElement('p');
+  empty.className = 'empty';
+  empty.textContent = text;
+  return empty;
+}
+
+function expenseList(items) {
+  const list = document.createElement('ul');
+  for (const expense of items) {
     const item = document.createElement('li');
     const row = document.createElement('button');
     row.type = 'button';
@@ -363,6 +402,23 @@ function render() {
     item.append(row);
     list.append(item);
   }
+  return list;
+}
+
+function showPanel(lookup) {
+  todayPanel.hidden = lookup;
+  lookupPanel.hidden = !lookup;
+  document.querySelector('#tab-today').setAttribute('aria-pressed', String(!lookup));
+  document.querySelector('#tab-lookup').setAttribute('aria-pressed', String(lookup));
+}
+
+// El formulario está en "Hoy"; si la edición empezó en "Consulta", al terminar se regresa ahí.
+function finishEditing(id) {
+  setMode(null);
+  showFeedback('');
+  if (editingFromLookup) showPanel(true);
+  editingFromLookup = false;
+  if (id !== null) focusRow(id);
 }
 
 function newId() {
@@ -403,6 +459,8 @@ function setMode(id) {
 function startEditing(id) {
   const expense = expenses.find(item => item.id === id);
   if (!expense) return;
+  editingFromLookup = !lookupPanel.hidden;
+  showPanel(false);
   setMode(id);
   showFeedback('');
   amount.value = `${Math.floor(expense.cents / 100)}.${String(expense.cents % 100).padStart(2, '0')}`;
@@ -414,7 +472,8 @@ function startEditing(id) {
 }
 
 function focusRow(id) {
-  history.querySelector(`[data-id="${CSS.escape(id)}"]`)?.focus();
+  const container = lookupPanel.hidden ? todayList : history;
+  container.querySelector(`[data-id="${CSS.escape(id)}"]`)?.focus();
 }
 
 function dropMissing(current) {
@@ -460,18 +519,16 @@ form.addEventListener('submit', event => {
     showFeedback('No se pudo guardar el gasto. Revisa si el navegador permite el almacenamiento local.');
     return;
   }
-  showFeedback('');
-  setMode(null);
   render();
-  if (id === null) amount.focus();
-  else focusRow(id);
+  if (id === null) {
+    showFeedback('');
+    setMode(null);
+    amount.focus();
+  } else finishEditing(id);
 });
 
 document.querySelector('#cancel').addEventListener('click', () => {
-  const id = editingId;
-  setMode(null);
-  showFeedback('');
-  focusRow(id);
+  finishEditing(editingId);
 });
 
 document.querySelector('#delete').addEventListener('click', () => {
@@ -487,9 +544,8 @@ document.querySelector('#delete').addEventListener('click', () => {
     showFeedback('No se pudo borrar el gasto. Revisa si el navegador permite el almacenamiento local.');
     return;
   }
-  setMode(null);
-  showFeedback('');
   render();
+  finishEditing(null);
 });
 
 const backupApp = 'gastos-personales';
@@ -560,6 +616,14 @@ function parseBackup(text) {
   return clean;
 }
 
+for (const [tab, lookup] of [['#tab-today', false], ['#tab-lookup', true]]) {
+  document.querySelector(tab).addEventListener('click', () => {
+    if (editingId !== null) setMode(null);
+    editingFromLookup = false;
+    showFeedback('');
+    showPanel(lookup);
+  });
+}
 for (const view of ['week', 'month']) {
   document.querySelector(`#view-${view}`).addEventListener('click', () => {
     periodView = view;
