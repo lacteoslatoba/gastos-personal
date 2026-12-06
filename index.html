@@ -81,7 +81,24 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
 .secondary:hover{background:#d6dfd2}
 .danger{background:#fff;color:#8a2929;border:1px solid #d9b6b6}
 .danger:hover{background:#faeeee}
+.report-btn{margin-top:16px}
+#report{display:none}
 [hidden]{display:none!important}
+@media print{
+  @page{margin:16mm}
+  :root{background:#fff;color:#000}
+  main{display:none}
+  #report{display:block;font-size:11pt}
+  #report h1{font-size:20pt;margin:0 0 2pt;letter-spacing:0}
+  #report h2{font-size:12pt;margin:16pt 0 6pt}
+  #report .sub{color:#444;margin:0 0 12pt}
+  #report table{width:100%;border-collapse:collapse;margin-bottom:10pt;break-inside:avoid}
+  #report th,#report td{padding:4pt 6pt;border-bottom:1px solid #ccc;text-align:left}
+  #report th{background:#193e2e;color:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #report .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  #report .sum td{font-weight:700;background:#e5ebe2;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #report .foot{color:#555;font-size:9pt;margin-top:12pt}
+}
 @media(max-width:620px){main{margin-top:28px}.grid{grid-template-columns:1fr}.card{padding:20px}}
 @media(max-width:360px){.fields{grid-template-columns:1fr}.backup{flex-direction:column;gap:0}}
 </style>
@@ -155,6 +172,8 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
       <p class="note" id="period-compare"></p>
     </div>
     <ul class="breakdown" id="breakdown"></ul>
+    <button type="button" class="secondary report-btn" id="report-btn">Informe PDF</button>
+    <p class="note" id="report-feedback" role="status" hidden></p>
   </section>
   <section class="card" aria-labelledby="history-title">
     <h2 id="history-title">Todos los gastos</h2>
@@ -173,6 +192,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
   </section>
   </div>
 </main>
+<section id="report" aria-hidden="true"></section>
 <script>
 const storageKey = 'gastos-personales-v1';
 const currency = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
@@ -335,6 +355,64 @@ function renderSummary() {
     item.append(name, track, value);
     list.append(item);
   }
+}
+
+// Informe del periodo que se ve en el resumen: se arma aparte y se imprime ("Guardar como PDF").
+function buildReport(start, end) {
+  const report = document.querySelector('#report');
+  const items = expenses.filter(expense => {
+    const day = dayNumber(expense.date);
+    return day >= start && day <= end;
+  });
+  const days = [...new Set(items.map(expense => expense.date))].sort();
+  const total = items.reduce((sum, expense) => sum + expense.cents, 0);
+  const ofDay = date => items.filter(expense => expense.date === date);
+  const sumOf = list => list.reduce((sum, expense) => sum + expense.cents, 0);
+  const longDay = date => {
+    const text = calendar.format(new Date(date + 'T12:00:00'));
+    return text[0].toUpperCase() + text.slice(1);
+  };
+  const el = (tag, text, className) => {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  };
+  const row = (cells, tag = 'td', className) => {
+    const tr = el('tr', undefined, className);
+    cells.forEach((text, index) => tr.append(el(tag, text, index > 0 || cells.length === 1 ? undefined : undefined)));
+    return tr;
+  };
+  const table = (head, rows, numeric) => {
+    const node = el('table');
+    const top = el('thead');
+    top.append(row(head, 'th'));
+    const body = el('tbody');
+    body.append(...rows);
+    node.append(top, body);
+    for (const tr of node.querySelectorAll('tr')) {
+      for (const index of numeric) tr.children[index]?.classList.add('num');
+    }
+    return node;
+  };
+  const money = cents => currency.format(cents / 100);
+  report.replaceChildren(
+    el('h1', 'Informe de gastos'),
+    el('p', `${periodTitle(periodView, start, end)} · Pesos mexicanos (MXN)`, 'sub'),
+    table(['Total gastado', 'Gastos', 'Días con gastos'], [row([money(total), String(items.length), String(days.length)])], []),
+    el('h2', 'Resumen por día'),
+    table(['Día', 'Gastos', 'Total'], [
+      ...days.map(date => row([longDay(date), String(ofDay(date).length), money(sumOf(ofDay(date)))])),
+      row(['Total', String(items.length), money(total)], 'td', 'sum')
+    ], [1, 2]),
+    el('h2', 'Detalle'),
+    ...days.map(date => table([longDay(date), 'Cantidad'], [
+      ...ofDay(date).map(expense => row([expense.description, money(expense.cents)])),
+      row(['Total del día', money(sumOf(ofDay(date)))], 'td', 'sum')
+    ], [1])),
+    el('p', `Generado el ${calendar.format(new Date())}`, 'foot')
+  );
+  return items.length;
 }
 
 function render() {
@@ -615,6 +693,23 @@ function parseBackup(text) {
   }
   return clean;
 }
+
+const reportFeedback = document.querySelector('#report-feedback');
+document.querySelector('#report-btn').addEventListener('click', () => {
+  const { start, end } = periodBounds(periodView, periodOffset, dayNumber(localDate()));
+  if (!buildReport(start, end)) {
+    reportFeedback.textContent = 'No hay gastos en este periodo para el informe.';
+    reportFeedback.hidden = false;
+    return;
+  }
+  reportFeedback.hidden = true;
+  // El nombre sugerido para el archivo sale del título de la página.
+  const title = document.title;
+  document.title = `Informe de gastos ${periodTitle(periodView, start, end)}`;
+  const restore = () => { document.title = title; window.removeEventListener('afterprint', restore); };
+  window.addEventListener('afterprint', restore);
+  window.print();
+});
 
 for (const [tab, lookup] of [['#tab-today', false], ['#tab-lookup', true]]) {
   document.querySelector(tab).addEventListener('click', () => {
