@@ -30,8 +30,9 @@ h1{font-size:clamp(2rem,6vw,3rem);line-height:1.1;letter-spacing:-.055em;margin:
 h2{font-size:1.1rem;margin:0 0 14px}
 .fields{display:grid;grid-template-columns:1fr 1.6fr;gap:12px}
 label{display:block;font-weight:650;font-size:.9rem}
-input,button{font:inherit;border-radius:10px}
-input{display:block;width:100%;margin-top:5px;padding:10px 11px;border:1px solid #cbd6cc;background:#fafbf8;color:inherit}
+input,select,button{font:inherit;border-radius:10px}
+input,select{display:block;width:100%;margin-top:5px;padding:10px 11px;border:1px solid #cbd6cc;background:#fafbf8;color:inherit}
+select{min-height:44px}
 button{border:0;background:#246044;color:white;font-weight:700;padding:10px 16px;cursor:pointer;width:100%;margin-top:14px}
 button:hover{background:#193e2e}
 :focus-visible{outline:3px solid #478666;outline-offset:3px}
@@ -128,6 +129,9 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
           </label>
           <label for="description">Descripción
             <input id="description" type="text" maxlength="160" placeholder="Ej. Comida" required>
+          </label>
+          <label class="wide" for="category">Categoría
+            <select id="category"></select>
           </label>
           <label class="wide" id="date-field" for="date" hidden>Fecha
             <input id="date" type="date" disabled required>
@@ -233,7 +237,6 @@ const categoryIds = categories.map(category => category.id);
 // Los gastos guardados antes de las categorías cuentan como "Gastos varios".
 const catOf = expense => categoryIds.includes(expense.category) ? expense.category : 'varios';
 const catName = id => categories.find(category => category.id === id).name;
-let chosenCategory = null;
 let editingId = null;
 let editingFromLookup = false;
 let expenses = [];
@@ -245,8 +248,11 @@ function localDate(date = new Date()) {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
+const categorySelect = document.querySelector('#category');
+for (const category of categories) categorySelect.append(new Option(category.name, category.id));
+categorySelect.value = 'varios';
 function setCategory(id) {
-  chosenCategory = id;
+  categorySelect.value = id || 'varios';
 }
 
 function showFeedback(message) {
@@ -597,8 +603,7 @@ form.addEventListener('submit', event => {
     description.reportValidity();
     return;
   }
-  // Sin botones de categoría en Hoy: los gastos nuevos son "Gastos varios"; al editar se conserva la que tenían.
-  const category = chosenCategory || 'varios';
+  const category = categorySelect.value;
   const id = editingId;
   try {
     const current = readExpenses();
