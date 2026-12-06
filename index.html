@@ -82,29 +82,19 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
 .danger{background:#fff;color:#8a2929;border:1px solid #d9b6b6}
 .danger:hover{background:#faeeee}
 .report-btn{margin-top:16px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.chips .seg{min-height:40px;padding:6px 14px}
+.fields.two{grid-template-columns:1fr 1fr;margin-bottom:12px}
+#clear-filters{margin-top:0;margin-bottom:12px}
+#filter-info{margin-bottom:8px}
+#report-actions{margin-top:14px}
+#report-actions .actions button{margin-top:10px}
 .cats-label{font-weight:650;font-size:.9rem;margin:14px 0 0}
 .cats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
 .cats .seg{min-height:44px;padding:6px 8px;border-radius:12px}
 .sub-title{font-size:.95rem;margin:18px 0 0}
 .breakdown.cat li{grid-template-columns:7.5rem 1fr auto}
-#report{display:none}
 [hidden]{display:none!important}
-@media print{
-  @page{margin:16mm}
-  :root{background:#fff;color:#000}
-  main{display:none}
-  #report{display:block;font-size:11pt}
-  #report h1{font-size:20pt;margin:0 0 2pt;letter-spacing:0}
-  #report h2{font-size:12pt;margin:16pt 0 6pt;break-after:avoid}
-  #report .sub{color:#444;margin:0 0 12pt}
-  #report table{width:100%;border-collapse:collapse;margin-bottom:10pt;break-inside:avoid}
-  #report th,#report td{padding:4pt 6pt;border-bottom:1px solid #ccc;text-align:left}
-  #report th{background:#193e2e;color:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-  #report td:nth-child(2):not(.num){white-space:nowrap}
-  #report .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-  #report .sum td{font-weight:700;background:#e5ebe2;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-  #report .foot{color:#555;font-size:9pt;margin-top:12pt}
-}
 @media(max-width:620px){main{margin-top:28px}.grid{grid-template-columns:1fr}.card{padding:20px}}
 @media(max-width:360px){.fields{grid-template-columns:1fr}.backup{flex-direction:column;gap:0}}
 </style>
@@ -182,13 +172,32 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
     <ul class="breakdown" id="breakdown"></ul>
     <h3 class="sub-title" id="cat-title" hidden>Por categoría</h3>
     <ul class="breakdown cat" id="cat-breakdown" hidden></ul>
-    <button type="button" class="secondary report-btn" id="report-btn">Informe PDF</button>
-    <p class="note" id="report-feedback" role="status" hidden></p>
   </section>
   <section class="card" aria-labelledby="history-title">
-    <h2 id="history-title">Todos los gastos</h2>
+    <h2 id="history-title">Gastos</h2>
+    <div class="chips" id="filter-cats" role="group" aria-label="Categoría"></div>
+    <div class="fields two">
+      <label for="from">Desde
+        <input id="from" type="date">
+      </label>
+      <label for="to">Hasta
+        <input id="to" type="date">
+      </label>
+    </div>
+    <button type="button" class="secondary" id="clear-filters" hidden>Quitar filtros</button>
+    <p class="note" id="filter-info" aria-live="polite"></p>
     <p class="hint" id="hint" hidden>Toca un gasto para editarlo o borrarlo.</p>
     <div id="history"></div>
+    <button type="button" class="secondary report-btn" id="report-btn">Informe PDF</button>
+    <p class="note" id="report-feedback" role="status" hidden></p>
+    <div id="report-actions" hidden>
+      <p class="note" id="report-name"></p>
+      <div class="actions">
+        <button type="button" class="secondary" id="report-view">Ver PDF</button>
+        <button type="button" id="report-share">Compartir</button>
+      </div>
+      <p class="note">Para WhatsApp: toca Compartir y elige WhatsApp.</p>
+    </div>
   </section>
   <section class="card backup-card" aria-labelledby="backup-title">
     <h2 id="backup-title">Copia de seguridad</h2>
@@ -202,7 +211,6 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
   </section>
   </div>
 </main>
-<section id="report" aria-hidden="true"></section>
 <script>
 const storageKey = 'gastos-personales-v1';
 const currency = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
@@ -409,72 +417,6 @@ function fillBars(list, rows) {
   }
 }
 
-// Informe del periodo que se ve en el resumen: se arma aparte y se imprime ("Guardar como PDF").
-function buildReport(start, end) {
-  const report = document.querySelector('#report');
-  const items = expenses.filter(expense => {
-    const day = dayNumber(expense.date);
-    return day >= start && day <= end;
-  });
-  const days = [...new Set(items.map(expense => expense.date))].sort();
-  const total = items.reduce((sum, expense) => sum + expense.cents, 0);
-  const ofDay = date => items.filter(expense => expense.date === date);
-  const sumOf = list => list.reduce((sum, expense) => sum + expense.cents, 0);
-  const longDay = date => {
-    const text = calendar.format(new Date(date + 'T12:00:00'));
-    return text[0].toUpperCase() + text.slice(1);
-  };
-  const el = (tag, text, className) => {
-    const node = document.createElement(tag);
-    if (text !== undefined) node.textContent = text;
-    if (className) node.className = className;
-    return node;
-  };
-  const row = (cells, tag = 'td', className) => {
-    const tr = el('tr', undefined, className);
-    cells.forEach((text, index) => tr.append(el(tag, text, index > 0 || cells.length === 1 ? undefined : undefined)));
-    return tr;
-  };
-  const table = (head, rows, numeric) => {
-    const node = el('table');
-    const top = el('thead');
-    top.append(row(head, 'th'));
-    const body = el('tbody');
-    body.append(...rows);
-    node.append(top, body);
-    for (const tr of node.querySelectorAll('tr')) {
-      for (const index of numeric) tr.children[index]?.classList.add('num');
-    }
-    return node;
-  };
-  const money = cents => currency.format(cents / 100);
-  report.replaceChildren(
-    el('h1', 'Informe de gastos'),
-    el('p', `${periodTitle(periodView, start, end)} · Pesos mexicanos (MXN)`, 'sub'),
-    table(['Total gastado', 'Gastos', 'Días con gastos'], [row([money(total), String(items.length), String(days.length)])], []),
-    el('h2', 'Resumen por día'),
-    table(['Día', 'Gastos', 'Total'], [
-      ...days.map(date => row([longDay(date), String(ofDay(date).length), money(sumOf(ofDay(date)))])),
-      row(['Total', String(items.length), money(total)], 'td', 'sum')
-    ], [1, 2]),
-    el('h2', 'Resumen por categoría'),
-    table(['Categoría', 'Gastos', 'Total'], [
-      ...categories.map(category => {
-        const list = items.filter(expense => catOf(expense) === category.id);
-        return row([category.name, String(list.length), money(sumOf(list))]);
-      }),
-      row(['Total', String(items.length), money(total)], 'td', 'sum')
-    ], [1, 2]),
-    el('h2', 'Detalle'),
-    ...days.map(date => table([longDay(date), 'Categoría', 'Cantidad'], [
-      ...ofDay(date).map(expense => row([expense.description, catName(catOf(expense)), money(expense.cents)])),
-      row(['Total del día', '', money(sumOf(ofDay(date)))], 'td', 'sum')
-    ], [2])),
-    el('p', `Generado el ${calendar.format(new Date())}`, 'foot')
-  );
-  return items.length;
-}
-
 function render() {
   const now = new Date();
   displayedDate = localDate(now);
@@ -489,13 +431,38 @@ function render() {
   todayList.replaceChildren(count ? expenseList(todayExpenses) : emptyText('Todavía no has anotado gastos hoy.'));
 
   renderSummary();
+  reportActions.hidden = true;
+  renderHistory();
+}
+
+let filterCat = null;
+let filterFrom = '';
+let filterTo = '';
+const filtersInverted = () => Boolean(filterFrom && filterTo && filterFrom > filterTo);
+const filteredExpenses = () => expenses.filter(expense =>
+  (!filterCat || catOf(expense) === filterCat) &&
+  (!filterFrom || expense.date >= filterFrom) &&
+  (!filterTo || expense.date <= filterTo));
+
+function renderHistory() {
   history.replaceChildren();
-  document.querySelector('#hint').hidden = !expenses.length;
-  if (!expenses.length) {
-    history.append(emptyText('Todavía no hay gastos registrados.'));
+  const shown = filtersInverted() ? [] : filteredExpenses();
+  const filtering = Boolean(filterCat || filterFrom || filterTo);
+  for (const chip of document.querySelector('#filter-cats').children) {
+    chip.setAttribute('aria-pressed', String((chip.dataset.id || null) === filterCat));
+  }
+  document.querySelector('#clear-filters').hidden = !filtering;
+  document.querySelector('#hint').hidden = !shown.length;
+  const info = document.querySelector('#filter-info');
+  const total = shown.reduce((sum, expense) => sum + expense.cents, 0);
+  info.textContent = filtersInverted()
+    ? 'La fecha final es anterior a la inicial.'
+    : (expenses.length ? `${countText(shown.length)} · ${currency.format(total / 100)}` : '');
+  if (!shown.length) {
+    history.append(emptyText(!expenses.length ? 'Todavía no hay gastos registrados.' : 'No hay gastos con estos filtros.'));
     return;
   }
-  const sorted = [...expenses].sort((a, b) => b.date.localeCompare(a.date));
+  const sorted = [...shown].sort((a, b) => b.date.localeCompare(a.date));
   let currentDate;
   let group = [];
   const flush = () => {
@@ -761,21 +728,293 @@ function parseBackup(text) {
   return clean;
 }
 
-const reportFeedback = document.querySelector('#report-feedback');
+const filterChips = document.querySelector('#filter-cats');
+for (const [id, name] of [['', 'Todas'], ...categories.map(category => [category.id, category.name])]) {
+  const chip = document.createElement('button');
+  chip.type = 'button';
+  chip.className = 'seg';
+  chip.dataset.id = id;
+  chip.textContent = name;
+  chip.addEventListener('click', () => { filterCat = id || null; reportActions.hidden = true; renderHistory(); });
+  filterChips.append(chip);
+}
+for (const [selector, apply] of [['#from', value => { filterFrom = value; }], ['#to', value => { filterTo = value; }]]) {
+  document.querySelector(selector).addEventListener('input', event => { apply(event.target.value); reportActions.hidden = true; renderHistory(); });
+}
+document.querySelector('#clear-filters').addEventListener('click', () => {
+  filterCat = null; filterFrom = ''; filterTo = '';
+  document.querySelector('#from').value = '';
+  document.querySelector('#to').value = '';
+  reportActions.hidden = true;
+  renderHistory();
+});
+
+// ---------- Informe en PDF (se arma aquí mismo, sin internet ni librerías) ----------
+const HELV = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,761,556,0,222,556,333,1000,556,556,333,1000,667,333,1000,0,611,0,0,222,222,333,333,350,556,1000,333,1000,500,333,944,0,500,667,278,333,556,556,556,556,260,556,333,737,370,556,584,333,737,333,400,584,333,333,333,556,537,278,333,333,365,556,834,834,834,611,667,667,667,667,667,667,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,500,556,556,556,556,278,278,278,278,556,556,556,556,556,556,556,584,611,556,556,556,556,500,556,500];
+const HELV_BOLD = [278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584,761,556,0,278,556,500,1000,556,556,333,1000,667,333,1000,0,611,0,0,278,278,500,500,350,556,1000,333,1000,556,333,944,0,500,667,278,333,556,556,556,556,280,556,333,737,370,556,584,333,737,333,400,584,333,333,333,611,556,278,333,333,365,556,834,834,834,611,722,722,722,722,722,722,1000,722,667,667,667,667,278,278,278,278,722,722,778,778,778,778,778,584,778,722,722,722,722,667,667,611,556,556,556,556,556,556,889,556,556,556,556,556,278,278,278,278,611,611,611,611,611,611,611,584,611,611,611,611,611,556,611,556];
+const PDF = { w: 612, h: 792, m: 48 };
+const PDF_GREEN = [0.098, 0.243, 0.18];
+const PDF_LIGHT = [0.898, 0.922, 0.886];
+const PDF_GRAY = [0.33, 0.39, 0.35];
+const PDF_LINE = [0.8, 0.84, 0.8];
+
+function pdfByte(ch) {
+  const code = ch.codePointAt(0);
+  if (code < 32) return 32;
+  if (code < 256) return code;
+  if (code === 8211 || code === 8212) return 45;
+  if (code === 8216 || code === 8217) return 39;
+  if (code === 8220 || code === 8221) return 34;
+  return 63;
+}
+const pdfText = text => Array.from(text, ch => String.fromCharCode(pdfByte(ch))).join('');
+const pdfEscape = text => pdfText(text).replace(/[\\()]/g, mark => '\\' + mark);
+function pdfWidth(text, size, bold) {
+  const table = bold ? HELV_BOLD : HELV;
+  let sum = 0;
+  for (const ch of Array.from(text)) sum += table[pdfByte(ch) - 32] ?? 556;
+  return sum * size / 1000;
+}
+
+function pdfWrap(text, width, size, bold) {
+  const lines = [];
+  let line = '';
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    const candidate = line ? `${line} ${word}` : word;
+    if (pdfWidth(candidate, size, bold) <= width) { line = candidate; continue; }
+    if (line) lines.push(line);
+    let rest = word;
+    while (pdfWidth(rest, size, bold) > width && rest.length > 1) {
+      let cut = rest.length;
+      while (cut > 1 && pdfWidth(rest.slice(0, cut), size, bold) > width) cut--;
+      lines.push(rest.slice(0, cut));
+      rest = rest.slice(cut);
+    }
+    line = rest;
+  }
+  if (line) lines.push(line);
+  return lines.length ? lines : [''];
+}
+
+function createPdf() {
+  const pages = [];
+  let ops;
+  let y;
+  const newPage = () => { ops = []; pages.push(ops); y = PDF.h - PDF.m; };
+  newPage();
+  return {
+    get y() { return y; },
+    advance(amount) { y -= amount; },
+    ensure(height) { if (y - height < PDF.m) newPage(); },
+    newPage,
+    text(x, baseline, text, size, { bold = false, color = [0, 0, 0] } = {}) {
+      ops.push(`BT /${bold ? 'F2' : 'F1'} ${size} Tf ${color.join(' ')} rg ${x.toFixed(2)} ${baseline.toFixed(2)} Td (${pdfEscape(text)}) Tj ET`);
+    },
+    rect(x, top, width, height, color) {
+      ops.push(`${color.join(' ')} rg ${x.toFixed(2)} ${(top - height).toFixed(2)} ${width.toFixed(2)} ${height.toFixed(2)} re f`);
+    },
+    eachPage(callback) {
+      pages.forEach((pageOps, index) => { ops = pageOps; callback(index + 1, pages.length); });
+    },
+    pages
+  };
+}
+
+// columns: [{ w, right }]; rows: [{ cells, kind: 'head' | 'row' | 'sum' }]
+function pdfTable(doc, columns, rows) {
+  const size = 9.5;
+  const lead = 12;
+  const pad = 5;
+  const x0 = PDF.m;
+  const total = columns.reduce((sum, column) => sum + column.w, 0);
+  const prepare = row => {
+    const bold = row.kind !== 'row';
+    const wrapped = row.cells.map((text, index) => pdfWrap(String(text), columns[index].w - 2 * pad, size, bold));
+    return { ...row, bold, wrapped, height: Math.max(...wrapped.map(lines => lines.length)) * lead + 8 };
+  };
+  const prepared = rows.map(prepare);
+  const all = prepared.reduce((sum, row) => sum + row.height, 0);
+  if (all <= PDF.h - 2 * PDF.m && doc.y - all < PDF.m) doc.newPage();
+  const draw = row => {
+    const top = doc.y;
+    if (row.kind === 'head') doc.rect(x0, top, total, row.height, PDF_GREEN);
+    if (row.kind === 'sum') doc.rect(x0, top, total, row.height, PDF_LIGHT);
+    let x = x0;
+    row.wrapped.forEach((lines, index) => {
+      lines.forEach((line, n) => {
+        const baseline = top - 12.5 - n * lead;
+        const left = columns[index].right ? x + columns[index].w - pad - pdfWidth(line, size, row.bold) : x + pad;
+        doc.text(left, baseline, line, size, { bold: row.bold, color: row.kind === 'head' ? [1, 1, 1] : [0, 0, 0] });
+      });
+      x += columns[index].w;
+    });
+    if (row.kind !== 'head') doc.rect(x0, top - row.height + 0.5, total, 0.5, PDF_LINE);
+    doc.advance(row.height);
+  };
+  const head = prepared.find(row => row.kind === 'head');
+  for (const row of prepared) {
+    if (doc.y - row.height < PDF.m) {
+      doc.newPage();
+      if (head && row !== head) draw(head);
+    }
+    draw(row);
+  }
+  doc.advance(12);
+}
+
+function pdfHeading(doc, text) {
+  doc.ensure(70);
+  doc.advance(8);
+  doc.text(PDF.m, doc.y - 12, text, 12, { bold: true, color: PDF_GREEN });
+  doc.advance(20);
+}
+
+function pdfBytes(pages) {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    `<< /Type /Pages /Kids [${pages.map((_, index) => `${5 + index * 2} 0 R`).join(' ')}] /Count ${pages.length} >>`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>'
+  ];
+  pages.forEach((pageOps, index) => {
+    const stream = pageOps.join('\n');
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PDF.w} ${PDF.h}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${6 + index * 2} 0 R >>`);
+    objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+  });
+  let out = '%PDF-1.4\n';
+  const offsets = [];
+  objects.forEach((body, index) => { offsets.push(out.length); out += `${index + 1} 0 obj\n${body}\nendobj\n`; });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  out += offsets.map(offset => `${String(offset).padStart(10, '0')} 00000 n \n`).join('');
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  return Uint8Array.from(out, ch => ch.charCodeAt(0));
+}
+
+function buildReportPdf(items, subtitle) {
+  const doc = createPdf();
+  const money = cents => currency.format(cents / 100);
+  const sumOf = list => list.reduce((sum, expense) => sum + expense.cents, 0);
+  const days = [...new Set(items.map(expense => expense.date))].sort();
+  const ofDay = date => items.filter(expense => expense.date === date);
+  const longDay = date => {
+    const text = calendar.format(new Date(date + 'T12:00:00'));
+    return text[0].toUpperCase() + text.slice(1);
+  };
+  const width = PDF.w - 2 * PDF.m;
+  const total = sumOf(items);
+
+  doc.text(PDF.m, doc.y - 20, 'Informe de gastos', 20, { bold: true, color: PDF_GREEN });
+  doc.advance(28);
+  for (const line of pdfWrap(subtitle, width, 10, false)) {
+    doc.text(PDF.m, doc.y - 10, line, 10, { color: PDF_GRAY });
+    doc.advance(14);
+  }
+  doc.advance(6);
+  pdfTable(doc, [{ w: width / 3 }, { w: width / 3 }, { w: width / 3 }], [
+    { kind: 'head', cells: ['Total gastado', 'Gastos', 'Días con gastos'] },
+    { kind: 'row', cells: [money(total), String(items.length), String(days.length)] }
+  ]);
+
+  const summary = [{ w: width - 200 }, { w: 80, right: true }, { w: 120, right: true }];
+  pdfHeading(doc, 'Resumen por día');
+  pdfTable(doc, summary, [
+    { kind: 'head', cells: ['Día', 'Gastos', 'Total'] },
+    ...days.map(date => ({ kind: 'row', cells: [longDay(date), String(ofDay(date).length), money(sumOf(ofDay(date)))] })),
+    { kind: 'sum', cells: ['Total', String(items.length), money(total)] }
+  ]);
+
+  pdfHeading(doc, 'Resumen por categoría');
+  pdfTable(doc, summary, [
+    { kind: 'head', cells: ['Categoría', 'Gastos', 'Total'] },
+    ...categories.map(category => {
+      const list = items.filter(expense => catOf(expense) === category.id);
+      return { kind: 'row', cells: [category.name, String(list.length), money(sumOf(list))] };
+    }),
+    { kind: 'sum', cells: ['Total', String(items.length), money(total)] }
+  ]);
+
+  pdfHeading(doc, 'Detalle');
+  for (const date of days) {
+    pdfTable(doc, [{ w: width - 230 }, { w: 110 }, { w: 120, right: true }], [
+      { kind: 'head', cells: [longDay(date), 'Categoría', 'Cantidad'] },
+      ...ofDay(date).map(expense => ({ kind: 'row', cells: [expense.description, catName(catOf(expense)), money(expense.cents)] })),
+      { kind: 'sum', cells: ['Total del día', '', money(sumOf(ofDay(date)))] }
+    ]);
+  }
+
+  const made = `Generado el ${calendar.format(new Date())}`;
+  doc.eachPage((number, count) => {
+    doc.text(PDF.m, 28, made, 8, { color: PDF_GRAY });
+    const label = `Página ${number} de ${count}`;
+    doc.text(PDF.w - PDF.m - pdfWidth(label, 8, false), 28, label, 8, { color: PDF_GRAY });
+  });
+  return pdfBytes(doc.pages);
+}
+
+const shortDate = iso => {
+  const date = new Date(iso + 'T12:00:00');
+  return `${date.getDate()} ${monthShort[date.getMonth()]} ${date.getFullYear()}`;
+};
+const reportActions = document.querySelector('#report-actions');
+const reportMessage = document.querySelector('#report-feedback');
+let reportFile = null;
+
+function showReportMessage(text) {
+  reportMessage.textContent = text;
+  reportMessage.hidden = !text;
+}
+
+function downloadReport() {
+  const address = URL.createObjectURL(reportFile);
+  const link = document.createElement('a');
+  link.href = address;
+  link.download = reportFile.name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(address), 60000);
+}
+
 document.querySelector('#report-btn').addEventListener('click', () => {
-  const { start, end } = periodBounds(periodView, periodOffset, dayNumber(localDate()));
-  if (!buildReport(start, end)) {
-    reportFeedback.textContent = 'No hay gastos en este periodo para el informe.';
-    reportFeedback.hidden = false;
+  reportActions.hidden = true;
+  const items = filteredExpenses();
+  if (!items.length || filtersInverted()) {
+    showReportMessage(filtersInverted() ? 'La fecha final es anterior a la inicial.' : 'No hay gastos para el informe con estos filtros.');
     return;
   }
-  reportFeedback.hidden = true;
-  // El nombre sugerido para el archivo sale del título de la página.
-  const title = document.title;
-  document.title = `Informe de gastos ${periodTitle(periodView, start, end)}`;
-  const restore = () => { document.title = title; window.removeEventListener('afterprint', restore); };
-  window.addEventListener('afterprint', restore);
-  window.print();
+  showReportMessage('');
+  const dates = items.map(expense => expense.date).sort();
+  const from = filterFrom || dates[0];
+  const to = filterTo || dates[dates.length - 1];
+  const range = from === to ? shortDate(from) : `${shortDate(from)} al ${shortDate(to)}`;
+  const category = filterCat ? catName(filterCat) : 'Todas las categorías';
+  const bytes = buildReportPdf(items, `${from === to ? range : `Del ${range}`} · ${category} · Pesos mexicanos (MXN)`);
+  const name = `Informe de gastos ${range}${filterCat ? ' ' + catName(filterCat) : ''}.pdf`.replace(/[\\/:*?"<>|]/g, '-');
+  reportFile = new File([bytes], name, { type: 'application/pdf' });
+  document.querySelector('#report-name').textContent = `${name} · ${countText(items.length)}`;
+  reportActions.hidden = false;
+});
+
+document.querySelector('#report-view').addEventListener('click', () => {
+  if (!reportFile) return;
+  const address = URL.createObjectURL(reportFile);
+  if (!window.open(address, '_blank')) downloadReport();
+  setTimeout(() => URL.revokeObjectURL(address), 60000);
+});
+
+document.querySelector('#report-share').addEventListener('click', async () => {
+  if (!reportFile) return;
+  if (navigator.canShare?.({ files: [reportFile] })) {
+    try {
+      await navigator.share({ files: [reportFile], title: reportFile.name });
+      return;
+    } catch (error) {
+      if (error.name === 'AbortError') return;
+    }
+  }
+  downloadReport();
+  showReportMessage('Este navegador no puede compartir archivos. El PDF se guardó en Descargas.');
 });
 
 for (const [tab, lookup] of [['#tab-today', false], ['#tab-lookup', true]]) {
