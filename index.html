@@ -133,8 +133,6 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
             <input id="date" type="date" disabled required>
           </label>
         </div>
-        <p class="cats-label" id="cats-label">Categoría</p>
-        <div class="cats" id="cats" role="group" aria-labelledby="cats-label"></div>
         <button type="submit" id="save">Agregar gasto</button>
         <div class="actions" id="edit-actions" hidden>
           <button type="button" class="secondary" id="cancel">Cancelar</button>
@@ -235,7 +233,6 @@ const categoryIds = categories.map(category => category.id);
 // Los gastos guardados antes de las categorías cuentan como "Gastos varios".
 const catOf = expense => categoryIds.includes(expense.category) ? expense.category : 'varios';
 const catName = id => categories.find(category => category.id === id).name;
-const catsBox = document.querySelector('#cats');
 let chosenCategory = null;
 let editingId = null;
 let editingFromLookup = false;
@@ -250,18 +247,6 @@ function localDate(date = new Date()) {
 
 function setCategory(id) {
   chosenCategory = id;
-  for (const button of catsBox.children) button.setAttribute('aria-pressed', String(button.dataset.id === id));
-}
-
-for (const category of categories) {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'seg';
-  button.dataset.id = category.id;
-  button.textContent = category.name;
-  button.setAttribute('aria-pressed', 'false');
-  button.addEventListener('click', () => { setCategory(category.id); showFeedback(''); });
-  catsBox.append(button);
 }
 
 function showFeedback(message) {
@@ -612,18 +597,16 @@ form.addEventListener('submit', event => {
     description.reportValidity();
     return;
   }
-  if (!chosenCategory) {
-    showFeedback('Elige una categoría.');
-    return;
-  }
+  // Sin botones de categoría en Hoy: los gastos nuevos son "Gastos varios"; al editar se conserva la que tenían.
+  const category = chosenCategory || 'varios';
   const id = editingId;
   try {
     const current = readExpenses();
     if (id === null) {
-      saveExpenses([{ id: newId(), cents, description: detail, category: chosenCategory, date: localDate() }, ...current]);
+      saveExpenses([{ id: newId(), cents, description: detail, category, date: localDate() }, ...current]);
     } else {
       if (!current.some(expense => expense.id === id)) return dropMissing(current);
-      const changes = { cents, description: detail, category: chosenCategory, date: dateInput.value };
+      const changes = { cents, description: detail, category, date: dateInput.value };
       saveExpenses(current.map(expense => expense.id === id ? { ...expense, ...changes } : expense));
     }
   } catch {
