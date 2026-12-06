@@ -82,6 +82,11 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
 .danger{background:#fff;color:#8a2929;border:1px solid #d9b6b6}
 .danger:hover{background:#faeeee}
 .report-btn{margin-top:16px}
+.cats-label{font-weight:650;font-size:.9rem;margin:14px 0 0}
+.cats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
+.cats .seg{min-height:44px;padding:6px 8px;border-radius:12px}
+.sub-title{font-size:.95rem;margin:18px 0 0}
+.breakdown.cat li{grid-template-columns:7.5rem 1fr auto}
 #report{display:none}
 [hidden]{display:none!important}
 @media print{
@@ -90,11 +95,12 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
   main{display:none}
   #report{display:block;font-size:11pt}
   #report h1{font-size:20pt;margin:0 0 2pt;letter-spacing:0}
-  #report h2{font-size:12pt;margin:16pt 0 6pt}
+  #report h2{font-size:12pt;margin:16pt 0 6pt;break-after:avoid}
   #report .sub{color:#444;margin:0 0 12pt}
   #report table{width:100%;border-collapse:collapse;margin-bottom:10pt;break-inside:avoid}
   #report th,#report td{padding:4pt 6pt;border-bottom:1px solid #ccc;text-align:left}
   #report th{background:#193e2e;color:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #report td:nth-child(2):not(.num){white-space:nowrap}
   #report .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
   #report .sum td{font-weight:700;background:#e5ebe2;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   #report .foot{color:#555;font-size:9pt;margin-top:12pt}
@@ -137,6 +143,8 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
             <input id="date" type="date" disabled required>
           </label>
         </div>
+        <p class="cats-label" id="cats-label">Categoría</p>
+        <div class="cats" id="cats" role="group" aria-labelledby="cats-label"></div>
         <button type="submit" id="save">Agregar gasto</button>
         <div class="actions" id="edit-actions" hidden>
           <button type="button" class="secondary" id="cancel">Cancelar</button>
@@ -172,6 +180,8 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
       <p class="note" id="period-compare"></p>
     </div>
     <ul class="breakdown" id="breakdown"></ul>
+    <h3 class="sub-title" id="cat-title" hidden>Por categoría</h3>
+    <ul class="breakdown cat" id="cat-breakdown" hidden></ul>
     <button type="button" class="secondary report-btn" id="report-btn">Informe PDF</button>
     <p class="note" id="report-feedback" role="status" hidden></p>
   </section>
@@ -207,6 +217,18 @@ const todayPanel = document.querySelector('#panel-today');
 const lookupPanel = document.querySelector('#panel-lookup');
 const dateInput = document.querySelector('#date');
 const formTitle = document.querySelector('#form-title');
+const categories = [
+  { id: 'nomina', name: 'Nómina' },
+  { id: 'luz', name: 'Luz' },
+  { id: 'combustibles', name: 'Combustibles' },
+  { id: 'varios', name: 'Gastos varios' }
+];
+const categoryIds = categories.map(category => category.id);
+// Los gastos guardados antes de las categorías cuentan como "Gastos varios".
+const catOf = expense => categoryIds.includes(expense.category) ? expense.category : 'varios';
+const catName = id => categories.find(category => category.id === id).name;
+const catsBox = document.querySelector('#cats');
+let chosenCategory = null;
 let editingId = null;
 let editingFromLookup = false;
 let expenses = [];
@@ -216,6 +238,22 @@ function localDate(date = new Date()) {
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${date.getFullYear()}-${month}-${day}`;
+}
+
+function setCategory(id) {
+  chosenCategory = id;
+  for (const button of catsBox.children) button.setAttribute('aria-pressed', String(button.dataset.id === id));
+}
+
+for (const category of categories) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'seg';
+  button.dataset.id = category.id;
+  button.textContent = category.name;
+  button.setAttribute('aria-pressed', 'false');
+  button.addEventListener('click', () => { setCategory(category.id); showFeedback(''); });
+  catsBox.append(button);
 }
 
 function showFeedback(message) {
@@ -332,11 +370,25 @@ function renderSummary() {
     : 'Sin gastos en este periodo';
   document.querySelector('#period-compare').textContent = comparisonText(periodView, periodOffset, current, previous, partial);
 
+  const catList = document.querySelector('#cat-breakdown');
+  catList.replaceChildren();
+  catList.hidden = document.querySelector('#cat-title').hidden = !current.count;
+  if (current.count) {
+    const inPeriod = expenses.filter(expense => dayNumber(expense.date) >= start && dayNumber(expense.date) <= end);
+    fillBars(catList, categories.map(category => ({
+      name: category.name,
+      cents: inPeriod.filter(expense => catOf(expense) === category.id).reduce((sum, expense) => sum + expense.cents, 0)
+    })));
+  }
+
   const list = document.querySelector('#breakdown');
   list.replaceChildren();
   list.hidden = !current.count;
   if (!current.count) return;
-  const rows = breakdownRows(periodView, start, end);
+  fillBars(list, breakdownRows(periodView, start, end));
+}
+
+function fillBars(list, rows) {
   const largest = Math.max(...rows.map(row => row.cents));
   for (const row of rows) {
     const item = document.createElement('li');
@@ -405,11 +457,19 @@ function buildReport(start, end) {
       ...days.map(date => row([longDay(date), String(ofDay(date).length), money(sumOf(ofDay(date)))])),
       row(['Total', String(items.length), money(total)], 'td', 'sum')
     ], [1, 2]),
+    el('h2', 'Resumen por categoría'),
+    table(['Categoría', 'Gastos', 'Total'], [
+      ...categories.map(category => {
+        const list = items.filter(expense => catOf(expense) === category.id);
+        return row([category.name, String(list.length), money(sumOf(list))]);
+      }),
+      row(['Total', String(items.length), money(total)], 'td', 'sum')
+    ], [1, 2]),
     el('h2', 'Detalle'),
-    ...days.map(date => table([longDay(date), 'Cantidad'], [
-      ...ofDay(date).map(expense => row([expense.description, money(expense.cents)])),
-      row(['Total del día', money(sumOf(ofDay(date)))], 'td', 'sum')
-    ], [1])),
+    ...days.map(date => table([longDay(date), 'Categoría', 'Cantidad'], [
+      ...ofDay(date).map(expense => row([expense.description, catName(catOf(expense)), money(expense.cents)])),
+      row(['Total del día', '', money(sumOf(ofDay(date)))], 'td', 'sum')
+    ], [2])),
     el('p', `Generado el ${calendar.format(new Date())}`, 'foot')
   );
   return items.length;
@@ -527,6 +587,7 @@ function setMode(id) {
   const editing = id !== null;
   form.reset();
   for (const input of [amount, description, dateInput]) input.setCustomValidity('');
+  setCategory(null);
   formTitle.textContent = editing ? 'Editar gasto' : 'Nuevo gasto';
   document.querySelector('#save').textContent = editing ? 'Guardar cambios' : 'Agregar gasto';
   document.querySelector('#date-field').hidden = !editing;
@@ -543,6 +604,7 @@ function startEditing(id) {
   showFeedback('');
   amount.value = `${Math.floor(expense.cents / 100)}.${String(expense.cents % 100).padStart(2, '0')}`;
   description.value = expense.description;
+  setCategory(catOf(expense));
   dateInput.value = expense.date;
   // Se enfoca el título y no un campo, para que el teclado no tape el formulario.
   formTitle.focus({ preventScroll: true });
@@ -583,14 +645,18 @@ form.addEventListener('submit', event => {
     description.reportValidity();
     return;
   }
+  if (!chosenCategory) {
+    showFeedback('Elige una categoría.');
+    return;
+  }
   const id = editingId;
   try {
     const current = readExpenses();
     if (id === null) {
-      saveExpenses([{ id: newId(), cents, description: detail, date: localDate() }, ...current]);
+      saveExpenses([{ id: newId(), cents, description: detail, category: chosenCategory, date: localDate() }, ...current]);
     } else {
       if (!current.some(expense => expense.id === id)) return dropMissing(current);
-      const changes = { cents, description: detail, date: dateInput.value };
+      const changes = { cents, description: detail, category: chosenCategory, date: dateInput.value };
       saveExpenses(current.map(expense => expense.id === id ? { ...expense, ...changes } : expense));
     }
   } catch {
@@ -684,12 +750,13 @@ function parseBackup(text) {
   const clean = [];
   for (const item of data.expenses) {
     if (!item || typeof item !== 'object') return null;
-    const { id, cents, description, date } = item;
+    const { id, cents, description, date, category } = item;
     if (typeof id !== 'string' || !id || id.length > 64) return null;
     if (!Number.isSafeInteger(cents) || cents <= 0) return null;
     if (typeof description !== 'string' || !description.trim() || description.length > 160) return null;
     if (typeof date !== 'string' || !validDate(date)) return null;
-    clean.push({ id, cents, description: description.trim(), date });
+    if (category !== undefined && !categoryIds.includes(category)) return null;
+    clean.push({ id, cents, description: description.trim(), category: category ?? 'varios', date });
   }
   return clean;
 }
