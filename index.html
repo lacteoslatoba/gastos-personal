@@ -78,6 +78,9 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
 .note{color:#53645a;font-size:.9rem;margin:0}
 .note.error{color:#8a2929}
 #backup-feedback{margin-top:12px}
+#cloud-form{margin-top:12px}
+.cloud-warning{margin:0 0 16px;background:#9a3412}
+.cloud-warning:hover{background:#7c2d12}
 .secondary{background:#e5ebe2;color:#182820}
 .secondary:hover{background:#d6dfd2}
 .danger{background:#fff;color:#8a2929;border:1px solid #d9b6b6}
@@ -112,6 +115,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
     <button type="button" class="seg" id="tab-lookup" aria-pressed="false">Consulta</button>
   </nav>
   <div id="panel-today">
+  <button type="button" class="cloud-warning" id="cloud-warning" hidden>Sin respaldo en la nube. Toca aquí para activarlo.</button>
   <div class="grid">
     <section class="card summary" aria-labelledby="summary-title">
       <h2 id="summary-title">Total de hoy</h2>
@@ -200,6 +204,16 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
       </div>
       <p class="note">Para WhatsApp: toca Compartir y elige WhatsApp.</p>
     </div>
+  </section>
+  <section class="card backup-card" aria-labelledby="cloud-title">
+    <h2 id="cloud-title">Respaldo en la nube</h2>
+    <p class="note" id="cloud-status" role="status"></p>
+    <form id="cloud-form">
+      <label for="cloud-key">Clave de respaldo
+        <input id="cloud-key" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX">
+      </label>
+      <button type="submit" id="cloud-on">Activar respaldo</button>
+    </form>
   </section>
   <section class="card backup-card" aria-labelledby="backup-title">
     <h2 id="backup-title">Copia de seguridad</h2>
@@ -524,6 +538,7 @@ function newId() {
 function saveExpenses(updated) {
   localStorage.setItem(storageKey, JSON.stringify(updated));
   expenses = updated;
+  syncCloud();
 }
 
 function readExpenses() {
@@ -715,6 +730,86 @@ function parseBackup(text) {
   }
   return clean;
 }
+
+// Respaldo en la nube: cada cambio sube la lista completa. Si se borran los datos
+// de Chrome se borra también la clave; al escribirla otra vez regresan los gastos.
+const cloudUrl = 'https://oraujvmalcjjeobmbqya.supabase.co/rest/v1/rpc/';
+const cloudApiKey = 'sb_publishable_TBOHRjbf7EVdWuBRQ90BhA_Bcxti73C';
+const cloudKeyName = 'gastos-personales-clave-v1';
+const cloudStatus = document.querySelector('#cloud-status');
+let cloudBusy = false;
+let cloudAgain = false;
+
+async function cloudCall(name, body) {
+  const response = await fetch(cloudUrl + name, {
+    method: 'POST',
+    headers: { apikey: cloudApiKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.message);
+  return data;
+}
+
+function showCloud(message) {
+  const active = localStorage.getItem(cloudKeyName) !== null;
+  document.querySelector('#cloud-form').hidden = active;
+  document.querySelector('#cloud-warning').hidden = active;
+  cloudStatus.textContent = message ?? (active
+    ? 'Activado.'
+    : 'Escribe tu clave para guardar los gastos en la nube o recuperarlos.');
+}
+
+async function syncCloud() {
+  const key = localStorage.getItem(cloudKeyName);
+  if (!key) return;
+  if (cloudBusy) { cloudAgain = true; return; }
+  cloudBusy = true;
+  try {
+    const list = readExpenses();
+    // Una lista vacía no reemplaza la copia: casi siempre significa que se borraron los datos.
+    if (list.length) {
+      const saved = await cloudCall('gastos_guardar', { p_clave: key, p_datos: list });
+      const when = new Date(saved).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' });
+      showCloud(`Activado. Última copia: ${when} (${countText(list.length)}).`);
+    }
+  } catch {
+    showCloud('Activado, pero falta subir los últimos cambios. Se reintenta al haber internet.');
+  } finally {
+    cloudBusy = false;
+    if (cloudAgain) { cloudAgain = false; syncCloud(); }
+  }
+}
+
+document.querySelector('#cloud-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const key = document.querySelector('#cloud-key').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!key) return showCloud('Escribe tu clave.');
+  const button = document.querySelector('#cloud-on');
+  button.disabled = true;
+  showCloud('Conectando…');
+  try {
+    const remote = parseBackup(JSON.stringify({ app: backupApp, version: 1, expenses: await cloudCall('gastos_leer', { p_clave: key }) }));
+    if (!remote) throw new Error('datos_invalidos');
+    const current = readExpenses();
+    const missing = remote.filter(item => !current.some(saved => saved.id === item.id));
+    localStorage.setItem(cloudKeyName, key);
+    saveExpenses([...current, ...missing]);
+    render();
+    showCloud(missing.length ? `Activado. Se recuperaron ${countText(missing.length)}.` : 'Activado.');
+  } catch (error) {
+    showCloud(error.message === 'clave_incorrecta' ? 'La clave no es correcta.' : 'No se pudo conectar. Revisa el internet.');
+  } finally {
+    button.disabled = false;
+  }
+});
+
+document.querySelector('#cloud-warning').addEventListener('click', () => {
+  showPanel(true);
+  document.querySelector('#cloud-title').scrollIntoView({ block: 'start' });
+});
+window.addEventListener('online', syncCloud);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncCloud(); });
 
 const filterChips = document.querySelector('#filter-cats');
 for (const [id, name] of [['', 'Todas'], ...categories.map(category => [category.id, category.name])]) {
@@ -1092,6 +1187,8 @@ setInterval(() => {
 }, 30000);
 showBackupStatus();
 render();
+showCloud();
+syncCloud();
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(error => console.warn('Sin modo sin conexión:', error));
 }
