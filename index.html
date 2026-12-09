@@ -72,6 +72,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
 .breakdown{margin-top:12px}
 .breakdown li{display:grid;grid-template-columns:5.8rem 1fr auto;gap:12px;align-items:center;padding:8px 0;font-size:.95rem}
 .breakdown strong{font-variant-numeric:tabular-nums}
+.breakdown li.month-total{grid-template-columns:1fr auto;border-top:2px solid #cbd6cc;font-weight:700;margin-top:4px}
 .track{height:8px;border-radius:99px;background:#e5ebe2;overflow:hidden}
 .fill{height:100%;border-radius:99px;background:#478666}
 .backup-card{margin-top:16px}
@@ -208,10 +209,6 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
   <section class="card period-card" aria-labelledby="period-title">
     <div class="period-head">
       <h2 id="period-title">Resumen</h2>
-      <div class="toggle" role="group" aria-label="Periodo">
-        <button type="button" class="seg" id="view-week" aria-pressed="true">Semana</button>
-        <button type="button" class="seg" id="view-month" aria-pressed="false">Mes</button>
-      </div>
     </div>
     <div class="chips" id="period-cats" role="group" aria-label="Categoría del resumen"></div>
     <div class="period-nav">
@@ -230,14 +227,6 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
   </section>
   <section class="card" aria-labelledby="history-title">
     <h2 id="history-title">Gastos</h2>
-    <div class="fields two">
-      <label for="from">Desde
-        <input id="from" type="date">
-      </label>
-      <label for="to">Hasta
-        <input id="to" type="date">
-      </label>
-    </div>
     <button type="button" class="secondary" id="clear-filters" hidden>Quitar filtros</button>
     <p class="note" id="filter-info" aria-live="polite"></p>
     <p class="hint" id="hint" hidden>Toca un gasto para editarlo o borrarlo.</p>
@@ -328,7 +317,7 @@ const countText = n => n === 1 ? '1 gasto' : `${n} gastos`;
 const monthNames = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const monthShort = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const dayShort = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
-let periodView = 'week';
+const periodView = 'month';
 let periodOffset = 0;
 
 // Los días se manejan como números enteros (días desde 1970) para evitar errores por cambios de horario.
@@ -378,23 +367,10 @@ function periodTitle(view, start, end) {
 }
 
 function breakdownRows(view, start, end) {
+  // Todos los días del mes, uno por renglón.
   const rows = [];
-  if (view === 'week') {
-    for (let day = start; day <= end; day++) {
-      rows.push({ name: `${dayShort[weekday(day)]} ${dayDate(day).getUTCDate()}`, cents: periodTotals(day, day).cents });
-    }
-    return rows;
-  }
-  for (let from = start; from <= end;) {
-    const to = Math.min(from - weekday(from) + 6, end);
-    const first = dayDate(from);
-    const last = dayDate(to);
-    const month = monthShort[first.getUTCMonth()];
-    rows.push({
-      name: from === to ? `${first.getUTCDate()} ${month}` : `${first.getUTCDate()} – ${last.getUTCDate()} ${month}`,
-      cents: periodTotals(from, to).cents
-    });
-    from = to + 1;
+  for (let day = start; day <= end; day++) {
+    rows.push({ name: `${dayShort[weekday(day)]} ${dayDate(day).getUTCDate()}`, cents: periodTotals(day, day).cents });
   }
   return rows;
 }
@@ -424,9 +400,6 @@ function renderSummary() {
   for (const chip of document.querySelector('#period-cats').children) {
     chip.setAttribute('aria-pressed', String((chip.dataset.id || null) === periodCat));
   }
-  for (const view of ['week', 'month']) {
-    document.querySelector(`#view-${view}`).setAttribute('aria-pressed', String(periodView === view));
-  }
   const dates = expenses.map(expense => dayNumber(expense.date)).filter(Number.isFinite);
   document.querySelector('#prev').setAttribute('aria-disabled', String(!(periodOffset > 0 || dates.some(day => day < start))));
   document.querySelector('#next').setAttribute('aria-disabled', String(!(periodOffset < 0 || dates.some(day => day > end))));
@@ -453,6 +426,14 @@ function renderSummary() {
   list.hidden = !current.count;
   if (!current.count) return;
   fillBars(list, breakdownRows(periodView, start, end));
+  const totalRow = document.createElement('li');
+  totalRow.className = 'month-total';
+  const label = document.createElement('span');
+  const sum = document.createElement('strong');
+  label.textContent = 'Total del mes';
+  sum.textContent = currency.format(current.cents / 100);
+  totalRow.append(label, sum);
+  list.append(totalRow);
 }
 
 function fillBars(list, rows) {
@@ -1019,13 +1000,8 @@ for (const [id, name] of [['', 'Todas'], ...categories.map(category => [category
   document.querySelector('#period-cats').append(chip);
 }
 
-for (const [selector, apply] of [['#from', value => { filterFrom = value; }], ['#to', value => { filterTo = value; }]]) {
-  document.querySelector(selector).addEventListener('input', event => { apply(event.target.value); reportActions.hidden = true; renderHistory(); });
-}
 document.querySelector('#clear-filters').addEventListener('click', () => {
   filterCat = periodCat = null; filterFrom = ''; filterTo = '';
-  document.querySelector('#from').value = '';
-  document.querySelector('#to').value = '';
   reportActions.hidden = true;
   renderSummary();
   renderHistory();
@@ -1306,13 +1282,6 @@ for (const name of ['today', 'sales', 'balance', 'lookup']) {
     editingFromLookup = false;
     showFeedback('');
     showPanel(name === 'lookup', name);
-  });
-}
-for (const view of ['week', 'month']) {
-  document.querySelector(`#view-${view}`).addEventListener('click', () => {
-    periodView = view;
-    periodOffset = 0;
-    renderSummary();
   });
 }
 for (const [button, step] of [['#prev', -1], ['#next', 1]]) {
