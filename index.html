@@ -79,14 +79,6 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
 .note.error{color:#8a2929}
 #backup-feedback{margin-top:12px}
 #cloud-form{margin-top:12px}
-.bal{width:100%;border-collapse:collapse;font-size:.88rem;margin-top:8px}
-.bal th{text-align:right;color:#53645a;font-weight:650;padding:6px 0}
-.bal td{text-align:right;padding:9px 0;border-top:1px solid #e8eee5}
-.bal th:first-child,.bal td:first-child{text-align:left;padding-right:6px}
-.bal td:first-child{font-weight:650}
-.pos{color:#246044}
-.neg{color:#8a2929}
-.bal-total{font-size:.95rem}
 .cloud-warning{margin:0 0 16px;background:#9a3412}
 .cloud-warning:hover{background:#7c2d12}
 .secondary{background:#e5ebe2;color:#182820}
@@ -205,15 +197,11 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
   </div>
   <div id="panel-balance" hidden>
   <section class="card summary" aria-labelledby="balance-title">
-    <h2 id="balance-title">Balance de hoy</h2>
+    <h2 id="balance-title">Balance</h2>
     <div aria-live="polite">
       <p class="total" id="balance-total"></p>
       <p class="count" id="balance-detail"></p>
     </div>
-  </section>
-  <section class="card today-card" aria-labelledby="balance-days-title">
-    <h2 id="balance-days-title">Balance por día</h2>
-    <div id="balance-days"></div>
   </section>
   </div>
   <div id="panel-lookup" hidden>
@@ -874,45 +862,12 @@ function renderSales() {
 }
 
 function renderBalance() {
-  const today = localDate();
-  const sold = sumCents(sales.filter(sale => sale.date === today));
-  const spent = sumCents(expenses.filter(expense => expense.date === today));
+  const sold = sumCents(sales);
+  const spent = sumCents(expenses);
   const total = document.querySelector('#balance-total');
   total.textContent = currency.format((sold - spent) / 100);
   total.className = `total ${sold - spent < 0 ? 'neg' : 'pos'}`;
   document.querySelector('#balance-detail').textContent = `Ventas ${currency.format(sold / 100)} − Gastos ${currency.format(spent / 100)}`;
-  const days = [...new Set([...sales, ...expenses].map(item => item.date))].sort().reverse();
-  const box = document.querySelector('#balance-days');
-  if (!days.length) return box.replaceChildren(emptyText('Todavía no hay movimientos.'));
-  const table = document.createElement('table');
-  table.className = 'bal';
-  const row = (cells, cell, tag = 'td') => {
-    const tr = document.createElement('tr');
-    cells.forEach((text, i) => {
-      const td = document.createElement(tag);
-      td.textContent = text;
-      if (i === 3 && tag === 'td') td.className = Number(cell) < 0 ? 'neg' : 'pos';
-      tr.append(td);
-    });
-    return tr;
-  };
-  const head = document.createElement('thead');
-  head.append(row(['Día', 'Ventas', 'Gastos', 'Balance'], 0, 'th'));
-  const body = document.createElement('tbody');
-  const short = date => `${Number(date.slice(8))} ${monthShort[Number(date.slice(5, 7)) - 1]}`;
-  let allSold = 0, allSpent = 0;
-  for (const date of days) {
-    const v = sumCents(sales.filter(sale => sale.date === date));
-    const g = sumCents(expenses.filter(expense => expense.date === date));
-    allSold += v; allSpent += g;
-    body.append(row([short(date), currency.format(v / 100), currency.format(g / 100), currency.format((v - g) / 100)], v - g));
-  }
-  const foot = row(['Total', currency.format(allSold / 100), currency.format(allSpent / 100), currency.format((allSold - allSpent) / 100)], allSold - allSpent);
-  foot.className = 'bal-total';
-  foot.style.fontWeight = '700';
-  body.append(foot);
-  table.append(head, body);
-  box.replaceChildren(table);
 }
 
 try {
@@ -1389,16 +1344,18 @@ document.querySelector('#export').addEventListener('click', async () => {
     showBackup('No se pudo leer el historial guardado.', true);
     return;
   }
-  if (!current.length) {
+  let currentSales = [];
+  try { currentSales = readSales(); } catch { /* se copian solo los gastos */ }
+  if (!current.length && !currentSales.length) {
     showBackup('Todavía no hay gastos para copiar.', true);
     return;
   }
-  const backup = { app: backupApp, version: 1, exportedAt: new Date().toISOString(), expenses: current };
+  const backup = { app: backupApp, version: 1, exportedAt: new Date().toISOString(), expenses: current, sales: currentSales };
   const file = new File([JSON.stringify(backup, null, 2)], `gastos-${localDate()}.json`, { type: 'application/json' });
   if (!await deliver(file)) return;
   try { localStorage.setItem(backupKey, new Date().toISOString()); } catch { /* sin almacenamiento */ }
   showBackupStatus();
-  showBackup(`Copia lista: ${countText(current.length)}.`);
+  showBackup(`Copia lista: ${countText(current.length)}${currentSales.length ? ` y ${currentSales.length === 1 ? '1 venta' : `${currentSales.length} ventas`}` : ''}.`);
 });
 
 document.querySelector('#import').addEventListener('click', () => importFile.click());
@@ -1408,22 +1365,40 @@ importFile.addEventListener('change', async () => {
   importFile.value = '';
   if (!file) return;
   showBackup('');
-  const incoming = file.size <= 5_000_000 ? parseBackup(await file.text()) : null;
+  const text = file.size <= 5_000_000 ? await file.text() : '';
+  const incoming = text ? parseBackup(text) : null;
   if (!incoming) return showBackup(invalidBackup, true);
+  let incomingSales = [];
+  try {
+    const raw = JSON.parse(text).sales;
+    if (raw !== undefined) {
+      const clean = parseBackup(JSON.stringify({ app: backupApp, version: 1, expenses: raw }));
+      if (!clean) return showBackup(invalidBackup, true);
+      const known = new Set();
+      incomingSales = clean.filter(item => !known.has(item.id) && known.add(item.id)).map(({ category, ...sale }) => sale);
+    }
+  } catch { return showBackup(invalidBackup, true); }
+  const newSales = current => incomingSales.filter(item => !current.some(saved => saved.id === item.id));
   const seen = new Set();
   const unique = incoming.filter(item => !seen.has(item.id) && seen.add(item.id));
   const newOnes = current => unique.filter(item => !current.some(saved => saved.id === item.id));
   try {
     const fresh = newOnes(readExpenses());
-    if (!fresh.length) return showBackup('No hay gastos nuevos: todo lo de la copia ya está en la app.');
+    const freshSales = newSales(readSales());
+    if (!fresh.length && !freshSales.length) return showBackup('No hay gastos nuevos: todo lo de la copia ya está en la app.');
     const novelty = fresh.length === 1 ? '1 es nuevo' : `${fresh.length} son nuevos`;
-    if (!confirm(`Esta copia trae ${countText(unique.length)}; ${novelty}. ¿Agregar${fresh.length === 1 ? 'lo' : 'los'}?`)) return;
+    const salesText = incomingSales.length ? ` y ${incomingSales.length === 1 ? '1 venta' : `${incomingSales.length} ventas`} (${freshSales.length} nuevas)` : '';
+    if (!confirm(`Esta copia trae ${countText(unique.length)}${salesText}; ${novelty}. ¿Agregar${fresh.length + freshSales.length === 1 ? 'lo' : 'los'}?`)) return;
     // Se vuelve a leer porque otra pestaña pudo guardar mientras se confirmaba.
     const current = readExpenses();
     const added = newOnes(current);
+    const currentSales = readSales();
+    const addedSales = newSales(currentSales);
+    if (addedSales.length) saveSales([...currentSales, ...addedSales]);
     saveExpenses([...current, ...added]);
     render();
-    showBackup(added.length === 1 ? 'Se agregó 1 gasto.' : `Se agregaron ${added.length} gastos.`);
+    const parts = [added.length && (added.length === 1 ? '1 gasto' : `${added.length} gastos`), addedSales.length && (addedSales.length === 1 ? '1 venta' : `${addedSales.length} ventas`)].filter(Boolean);
+    showBackup(`Se ${added.length + addedSales.length === 1 ? 'agregó' : 'agregaron'} ${parts.join(' y ')}.`);
   } catch {
     showBackup('No se pudo restaurar la copia. Revisa si el navegador permite el almacenamiento local.', true);
   }
