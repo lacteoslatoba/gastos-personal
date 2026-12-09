@@ -230,7 +230,6 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
   </section>
   <section class="card" aria-labelledby="history-title">
     <h2 id="history-title">Gastos</h2>
-    <div class="chips" id="filter-cats" role="group" aria-label="Categoría"></div>
     <div class="fields two">
       <label for="from">Desde
         <input id="from" type="date">
@@ -510,9 +509,6 @@ function renderHistory() {
   history.replaceChildren();
   const shown = filtersInverted() ? [] : filteredExpenses();
   const filtering = Boolean(filterCat || filterFrom || filterTo);
-  for (const chip of document.querySelector('#filter-cats').children) {
-    chip.setAttribute('aria-pressed', String((chip.dataset.id || null) === filterCat));
-  }
   document.querySelector('#clear-filters').hidden = !filtering;
   document.querySelector('#hint').hidden = !shown.length;
   const info = document.querySelector('#filter-info');
@@ -1019,28 +1015,19 @@ for (const [id, name] of [['', 'Todas'], ...categories.map(category => [category
   chip.className = 'seg';
   chip.dataset.id = id;
   chip.textContent = name;
-  chip.addEventListener('click', () => { periodCat = id || null; renderSummary(); });
+  chip.addEventListener('click', () => { periodCat = filterCat = id || null; reportActions.hidden = true; renderSummary(); renderHistory(); });
   document.querySelector('#period-cats').append(chip);
 }
 
-const filterChips = document.querySelector('#filter-cats');
-for (const [id, name] of [['', 'Todas'], ...categories.map(category => [category.id, category.name])]) {
-  const chip = document.createElement('button');
-  chip.type = 'button';
-  chip.className = 'seg';
-  chip.dataset.id = id;
-  chip.textContent = name;
-  chip.addEventListener('click', () => { filterCat = id || null; reportActions.hidden = true; renderHistory(); });
-  filterChips.append(chip);
-}
 for (const [selector, apply] of [['#from', value => { filterFrom = value; }], ['#to', value => { filterTo = value; }]]) {
   document.querySelector(selector).addEventListener('input', event => { apply(event.target.value); reportActions.hidden = true; renderHistory(); });
 }
 document.querySelector('#clear-filters').addEventListener('click', () => {
-  filterCat = null; filterFrom = ''; filterTo = '';
+  filterCat = periodCat = null; filterFrom = ''; filterTo = '';
   document.querySelector('#from').value = '';
   document.querySelector('#to').value = '';
   reportActions.hidden = true;
+  renderSummary();
   renderHistory();
 });
 
