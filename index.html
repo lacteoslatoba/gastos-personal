@@ -82,6 +82,8 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;min-height:
 #cloud-form{margin-top:12px}
 .cloud-warning{margin:0 0 16px;background:#9a3412}
 .cloud-warning:hover{background:#7c2d12}
+/* Sin clave: no se muestra el aviso rojo ni la sección de la nube. */
+#cloud-warning,section[aria-labelledby="cloud-title"]{display:none!important}
 .secondary{background:#e5ebe2;color:#182820}
 .secondary:hover{background:#d6dfd2}
 .danger{background:#fff;color:#8a2929;border:1px solid #d9b6b6}
